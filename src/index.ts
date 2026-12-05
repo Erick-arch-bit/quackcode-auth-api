@@ -25,9 +25,10 @@ const app = new Elysia()
       return new Response(JSON.stringify({ status: 'not ready' }), { status: 503 })
     }
   })
-  // Rutas de API
-  .use(authRoutes)
-  .use(usersRoutes)
+  // Endpoints funcionales versionados; health/ready quedan sin prefijo.
+  .group('/v1', (api) => api
+    .use(authRoutes)
+    .use(usersRoutes))
   // Manejo global de errores
   .onError(({ code, error, set }) => {
     if (code === 'NOT_FOUND') {
