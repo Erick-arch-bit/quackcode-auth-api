@@ -1,0 +1,21 @@
+{
+  "name": "quackcode-auth-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Servicio de autenticación QuackCode v1 - Registro, hash, JWT, rotación y revocación, introspección y perfil.",
+  "main": "src/index.ts",
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "dev": "bun run --watch src/index.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "create-admin": "bun run scripts/create-admin.ts"
+  },
+  "dependencies": {
+    "elysia": "^1.1.14",
+    "pg": "^8.11.3"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5"
+  }
+}
