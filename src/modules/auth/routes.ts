@@ -86,6 +86,15 @@ function userToPublic(user: { id: string; email: string; display_name: string; r
   }
 }
 
+function isValidTimezone(timezone: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: timezone })
+    return true
+  } catch {
+    return false
+  }
+}
+
 // Los handlers se tipan como `any` para evitar conflictos con el contexto
 // interno de Elysia; la validación de esquema ya viene de `body` en el registro de ruta.
 
@@ -117,6 +126,9 @@ export const authRoutes = new Elysia({ prefix: '/auth' })
       }
       if (display_name.length < 2 || display_name.length > 50) {
         fields.display_name = 'El nombre debe tener entre 2 y 50 caracteres'
+      }
+      if (timezone !== undefined && !isValidTimezone(timezone)) {
+        fields.timezone = 'La zona horaria debe ser un identificador IANA válido'
       }
       if (Object.keys(fields).length > 0) {
         set.status = 422
@@ -231,16 +243,12 @@ export const authRoutes = new Elysia({ prefix: '/auth' })
       const incomingHash = await hashRefreshToken(refreshToken)
 
       const sessionRes = await client.query<{ id: string }>(
-        `SELECT id FROM auth.sessions WHERE refresh_hash = $1 AND revoked_at IS NULL`,
+        `SELECT id FROM auth.sessions WHERE refresh_hash = $1`,
         [incomingHash]
       )
       const sessionRow = sessionRes.rows[0]
 
       if (!sessionRow) {
-        await client.query(
-          `UPDATE auth.sessions SET revoked_at = $1 WHERE refresh_hash = $2 AND revoked_at IS NULL`,
-          [new Date(), incomingHash]
-        )
         set.status = 401
         return errorResponse('INVALID_REFRESH', 'Refresh token inválido o revocado', 401)
       }
@@ -318,10 +326,21 @@ export const authRoutes = new Elysia({ prefix: '/auth' })
         return errorResponse('SESSION_REVOKED', 'Sesión revocada o expirada', 401)
       }
 
+      const client = await db()
+      const user = await client.query<{ timezone: string }>(
+        'SELECT timezone FROM auth.users WHERE id = $1',
+        [payload.sub]
+      )
+      if (user.rows.length === 0) {
+        set.status = 401
+        return errorResponse('INVALID_TOKEN', 'Usuario de sesión no encontrado', 401)
+      }
+
       return {
         active: true,
         sub: payload.sub,
         role: payload.role,
+        timezone: user.rows[0].timezone,
         sid: payload.sid,
       }
     },

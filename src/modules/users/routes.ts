@@ -29,6 +29,15 @@ function userToPublic(user: { id: string; email: string; display_name: string; r
   }
 }
 
+function isValidTimezone(timezone: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: timezone })
+    return true
+  } catch {
+    return false
+  }
+}
+
 // Los handlers se tipan como `any` para evitar conflictos con el contexto
 // interno de Elysia; la validación de esquema ya viene de `body` en el registro de ruta.
 
@@ -91,6 +100,9 @@ export const usersRoutes = new Elysia({ prefix: '/users' })
       const fields: Record<string, string> = {}
       if (display_name !== undefined && (display_name.length < 2 || display_name.length > 50)) {
         fields.display_name = 'El nombre debe tener entre 2 y 50 caracteres'
+      }
+      if (timezone !== undefined && !isValidTimezone(timezone)) {
+        fields.timezone = 'La zona horaria debe ser un identificador IANA válido'
       }
       if (Object.keys(fields).length > 0) {
         set.status = 422

@@ -121,7 +121,25 @@ export async function rotateSession({
         `UPDATE auth.sessions SET revoked_at = $1 WHERE family_id = $2 AND revoked_at IS NULL`,
         [new Date(), session.familyId]
       )
-      await client.query('ROLLBACK')
+      await client.query('COMMIT')
+      return { kind: 'revoked' }
+    }
+
+    // La expiración es absoluta por familia: nunca se renueva más allá del
+    // vencimiento de la sesión inicial, aunque se rote el refresh varias veces.
+    const rootRes = await client.query<{ expires_at: Date }>(
+      `SELECT expires_at FROM auth.sessions
+       WHERE family_id = $1 AND rotated_from IS NULL
+       FOR UPDATE`,
+      [session.familyId]
+    )
+    const absoluteExpiry = rootRes.rows[0]?.expires_at
+    if (!absoluteExpiry || absoluteExpiry <= new Date()) {
+      await client.query(
+        `UPDATE auth.sessions SET revoked_at = COALESCE(revoked_at, $1) WHERE family_id = $2`,
+        [new Date(), session.familyId]
+      )
+      await client.query('COMMIT')
       return { kind: 'revoked' }
     }
 
@@ -133,7 +151,7 @@ export async function rotateSession({
         `UPDATE auth.sessions SET revoked_at = $1 WHERE family_id = $2 AND revoked_at IS NULL`,
         [new Date(), session.familyId]
       )
-      await client.query('ROLLBACK')
+      await client.query('COMMIT')
       return { kind: 'revoked' }
     }
 
@@ -158,7 +176,8 @@ export async function rotateSession({
       `INSERT INTO auth.sessions (user_id, family_id, refresh_hash, expires_at, rotated_from)
        VALUES ($1, $2, $3, $4, $5)
        RETURNING id, user_id, family_id, refresh_hash, expires_at, revoked_at, rotated_from`,
-      [session.userId, session.familyId, newRefreshHash, newExpiresAt, sessionId]
+      [session.userId, session.familyId, newRefreshHash,
+        newExpiresAt < absoluteExpiry ? newExpiresAt : absoluteExpiry, sessionId]
     )
 
     await client.query('COMMIT')
@@ -221,8 +240,19 @@ export async function getSessionById(sessionId: string): Promise<SessionData | n
 export async function validateSession(sessionId: string): Promise<SessionData | null> {
   const session = await getSessionById(sessionId)
   if (!session) return null
-  if (session.revokedAt) return null
-  if (session.expiresAt < new Date()) return null
+  const now = new Date()
+  if (session.expiresAt <= now) return null
+  if (session.revokedAt) {
+    const client = await db()
+    const family = await client.query<{ has_active_session: boolean; was_rotated: boolean }>(
+      `SELECT
+         EXISTS (SELECT 1 FROM auth.sessions active
+                 WHERE active.family_id = $1 AND active.revoked_at IS NULL AND active.expires_at > now()) AS has_active_session,
+         EXISTS (SELECT 1 FROM auth.sessions successor WHERE successor.rotated_from = $2) AS was_rotated`,
+      [session.familyId, sessionId]
+    )
+    if (!family.rows[0]?.has_active_session || !family.rows[0]?.was_rotated) return null
+  }
   return session
 }
 
